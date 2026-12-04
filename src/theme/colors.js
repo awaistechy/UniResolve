@@ -1,0 +1,17 @@
+export default {
+  primary: '#4F46E5',
+  primaryDark: '#4338CA',
+  primaryLight: '#EEF2FF',
+  accent: '#7C3AED',
+  gradient: ['#4F46E5', '#7C3AED'],
+  background: '#F9FAFB',
+  surface: '#FFFFFF',
+  textPrimary: '#111827',
+  textSecondary: '#6B7280',
+  textTertiary: '#9CA3AF',
+  border: '#E5E7EB',
+  success: '#10B981',
+  warning: '#F59E0B',
+  info: '#3B82F6',
+  error: '#EF4444',
+};

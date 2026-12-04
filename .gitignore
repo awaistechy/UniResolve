@@ -1,10 +1,10 @@
-# OSX
-#
+# macOS
 .DS_Store
 
 # Xcode
-#
 build/
+DerivedData/
+xcuserdata/
 *.pbxuser
 !default.pbxuser
 *.mode1v3
@@ -13,62 +13,83 @@ build/
 !default.mode2v3
 *.perspectivev3
 !default.perspectivev3
-xcuserdata
 *.xccheckout
 *.moved-aside
-DerivedData
 *.hmap
 *.ipa
 *.xcuserstate
+*.mobileprovision
+*.xcarchive/
 **/.xcode.env.local
 
-# Android/IntelliJ
-#
-build/
-.idea
-.gradle
+# Android / Android Studio
+.idea/
+.gradle/
 local.properties
 *.iml
 *.hprof
 .cxx/
+android/app/build/
+android/build/
+
+# Signing keys and certificates
 *.keystore
-!debug.keystore
+*.jks
+*.p12
+*.pfx
+*.key
+*.pem
+!*.example.key
+!*.example.pem
 
-# node.js
-#
+# Firebase project-specific config and credentials
+.firebaserc
+android/app/google-services.json
+ios/**/GoogleService-Info.plist
+**/*service-account*.json
+**/*firebase-adminsdk*.json
+
+# Environment files and local secrets
+.env
+.env.*
+!.env.example
+functions/.env*
+!.env.example
+
+# Node / React Native
 node_modules/
-npm-debug.log
-yarn-error.log
-
-# fastlane
-#
-# It is recommended to not store the screenshots in the git repo. Instead, use fastlane to re-generate the
-# screenshots whenever they are needed.
-# For more information about the recommended setup visit:
-# https://docs.fastlane.tools/best-practices/source-control/
-
-**/fastlane/report.xml
-**/fastlane/Preview.html
-**/fastlane/screenshots
-**/fastlane/test_output
-
-# Bundle artifact
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
 *.jsbundle
+.metro-health-check*
 
-# Ruby / CocoaPods
+# Build outputs and coverage
+coverage/
+dist/
+out/
+
+# CocoaPods / Ruby
 **/Pods/
 /vendor/bundle/
 
-# Temporary files created by Metro to check the health of the file watcher
-.metro-health-check*
+# Fastlane generated output
+**/fastlane/report.xml
+**/fastlane/Preview.html
+**/fastlane/screenshots/
+**/fastlane/test_output/
 
-# testing
-/coverage
-
-# Yarn
+# Yarn cache; keep checked-in Yarn configuration and releases
 .yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/sdks
-!.yarn/versions
+!.yarn/patches/
+!.yarn/plugins/
+!.yarn/releases/
+!.yarn/sdks/
+!.yarn/versions/
+
+# Local editor and backup files
+*.bak
+*.swp
+*.swo
+*~
+node_modules

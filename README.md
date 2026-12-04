@@ -1,5 +1,55 @@
 This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
 
+## Firestore backend
+
+The app uses React Native Firebase (`@react-native-firebase/firestore`) with the Firebase project `uniresolve-44d5f`. Firestore stores:
+
+- `users/{uid}`: student and staff profiles, account state, and notification token.
+- `complaints/{id}`: complaint details, department classification, status, and Storage image URLs.
+- `complaint_updates/{id}`: the status and response history for each complaint.
+
+Authentication is handled by Firebase Authentication and complaint photos are stored in Firebase Storage. The app submits complaints as unassigned; a Cloud Function calls Groq to classify the complaint, drafts the department email, sends it over SMTP, and notifies the student with FCM. Admin status changes also trigger FCM notifications. Firestore rules are in `firestore.rules`; Firebase CLI deployment settings are in `firebase.json` and `.firebaserc`.
+
+### Connect a Firebase project
+
+The Android app configuration at `android/app/google-services.json` belongs to `uniresolve-44d5f`. Enable Cloud Firestore in that Firebase project before running the app. If you use a different Firebase project, replace the Android configuration with its `google-services.json` and update the default project in `.firebaserc`.
+
+After signing in to Firebase CLI with an account that can administer this project, deploy the rules from the repository root:
+
+```bash
+npx firebase-tools deploy --only firestore:rules
+```
+
+New accounts are restricted to the `student` role by the rules. Assign `admin` or `staff` roles to approved university accounts through a trusted administrative process; the mobile app cannot grant those roles. Review the prototype rules against your institution's access policy before launch.
+
+The admin navigation has an **Add users** tab for creating student, staff, and admin accounts. It is only shown to users whose Firestore profile role is `admin`. Account creation runs through the `createManagedUser` callable function, which checks the caller's active admin profile before it creates the Firebase Authentication user and matching Firestore profile. Deploy Cloud Functions before using this tab. Staff accounts can manage complaints but cannot create accounts.
+
+### Configure complaint routing, email and push notifications
+
+The routing backend is in `functions/`. Before deployment, install its dependencies and configure SMTP and recipient addresses for each department. Create `functions/.env.uniresolve-44d5f` with the non-secret values below, replacing every sample address with the university's real departmental mailbox:
+
+```dotenv
+SMTP_HOST=smtp.example.edu
+SMTP_PORT=587
+SMTP_SECURE=false
+SMTP_FROM="UniResolve <complaints@example.edu>"
+DEPARTMENT_EMAILS={"Academic":"academic@example.edu","Hostel":"hostel@example.edu","Transport":"transport@example.edu","IT Support":"it@example.edu","Facilities":"facilities@example.edu","Maintenance":"maintenance@example.edu"}
+```
+
+Do not commit actual SMTP credentials or API keys. Set them as Firebase secrets, then install and deploy:
+
+```bash
+npx firebase-tools functions:secrets:set GROQ_API_KEY
+npx firebase-tools functions:secrets:set SMTP_USER
+npx firebase-tools functions:secrets:set SMTP_PASSWORD
+npm --prefix functions install
+npx firebase-tools deploy --only functions,firestore:rules
+```
+
+Cloud Functions deployment requires the Firebase project to have billing enabled. Groq and SMTP accounts must also be configured. FCM delivery requires valid Firebase Cloud Messaging setup and a notification token from the signed-in user's device. If AI classification fails, the complaint stays saved for administrator review; if SMTP delivery fails, its status is recorded and the student is notified when possible.
+
+Groq receives the complaint title and description to classify and draft the message. Keep sensitive personal or medical information out of complaint text unless the university has approved this external processing. For a strict data-residency requirement, run an open-weight model on university-managed infrastructure instead and replace the Groq request in `functions/index.js`.
+
 # Getting Started
 
 >**Note**: Make sure you have completed the [React Native - Environment Setup](https://reactnative.dev/docs/environment-setup) instructions till "Creating a new application" step, before proceeding.
