@@ -1,194 +1,367 @@
 rules_version = '2';
 
-// Prototype data model used by the UniResolve React Native app.
-// users/{uid}: uid, name, rollNumber, email, role, isActive, fcmToken?,
-//   createdAt, updatedAt. Students may edit name, rollNumber and fcmToken.
-// complaints/{id}: studentId, studentName, studentRoll, title, description,
-//   department, finalDepartment, status, priority, AI classification fields,
-//   imageUrls, createdAt, updatedAt, adminResponse?, resolvedAt?.
-// complaint_updates/{id}: complaintId, performedBy, performedByName,
-//   oldStatus, newStatus, note, createdAt.
-
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Data model used by the current UniResolve client and Cloud Functions:
+    // users/{uid}: uid, name, rollNumber, email, role, isActive, createdAt,
+    //   updatedAt; optional fcmToken. Profiles contain private email/roll data.
+    // complaints/{id}: studentId, studentName, studentRoll, title, description,
+    //   department, status, priority, aiConfidence, aiSuggestedDepartment,
+    //   finalDepartment, classificationStatus, emailStatus, imageUrls,
+    //   createdAt, updatedAt; optional notification/status fields, email fields,
+    //   processingError, adminResponse, resolvedAt.
+    // complaint_updates/{id}: complaintId, performedBy, performedByName,
+    //   oldStatus, newStatus, note, createdAt. Function Admin SDK writes bypass
+    //   these rules for trusted server-side processing and system history events.
+    // The client uses no departments, notifications, staff_requests,
+    // user_fcm_tokens, or complaint_attachments Firestore collections.
+
     function signedIn() {
       return request.auth != null;
     }
 
-    function isSelf(uid) {
+    function isOwner(uid) {
       return signedIn() && request.auth.uid == uid;
     }
 
-    function isAdmin() {
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function hasActiveProfile(uid) {
+      return exists(userPath(uid))
+        && get(userPath(uid)).data.isActive == true;
+    }
+
+    function isStudent() {
       return signedIn()
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'staff']
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isActive != false;
+        && hasActiveProfile(request.auth.uid)
+        && get(userPath(request.auth.uid)).data.role == 'student';
+    }
+
+    function isStaffOrAdmin() {
+      return signedIn()
+        && hasActiveProfile(request.auth.uid)
+        && get(userPath(request.auth.uid)).data.role in ['staff', 'admin'];
+    }
+
+    function hasRequired(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowed(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function validEmail(value) {
+      return value is string
+        && value.size() > 2
+        && value.size() <= 254
+        && value.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
+    function validRole(value) {
+      return value in ['student', 'staff', 'admin'];
+    }
+
+    function validStatus(value) {
+      return value in ['Pending', 'In Progress', 'Resolved', 'Rejected'];
     }
 
     function validDepartment(value) {
-      return value in ['Academic', 'Hostel', 'Transport', 'IT Support', 'Facilities', 'Maintenance', 'Unassigned'];
+      return value in [
+        'Academic', 'Hostel', 'Transport', 'IT Support', 'Facilities',
+        'Maintenance', 'Unassigned'
+      ];
     }
 
-    function validImageUrls(images) {
+    function validImageUrls(images, uid) {
       return images is list
         && images.size() <= 3
-        && (images.size() < 1 || (images[0] is string && images[0].size() <= 2048 && images[0].matches('^https://.*')))
-        && (images.size() < 2 || (images[1] is string && images[1].size() <= 2048 && images[1].matches('^https://.*')))
-        && (images.size() < 3 || (images[2] is string && images[2].size() <= 2048 && images[2].matches('^https://.*')));
+        && (images.size() < 1 || validImageUrl(images[0], uid))
+        && (images.size() < 2 || validImageUrl(images[1], uid))
+        && (images.size() < 3 || validImageUrl(images[2], uid));
     }
 
-    function validUser(uid) {
-      return request.resource.data.keys().hasAll([
-          'uid', 'name', 'rollNumber', 'email', 'role', 'isActive', 'createdAt', 'updatedAt'
-        ])
-        && request.resource.data.keys().hasOnly([
-          'uid', 'name', 'rollNumber', 'email', 'role', 'isActive', 'fcmToken', 'createdAt', 'updatedAt'
-        ])
-        && request.resource.data.uid == uid
-        && request.resource.data.name is string
-        && request.resource.data.name.size() >= 3
-        && request.resource.data.name.size() <= 100
-        && request.resource.data.rollNumber is string
-        && request.resource.data.rollNumber.size() <= 40
-        && request.resource.data.email is string
-        && request.resource.data.email.size() <= 254
-        && request.resource.data.role in ['student', 'admin', 'staff']
-        && request.resource.data.isActive is bool
-        && request.resource.data.createdAt is timestamp
-        && request.resource.data.updatedAt is timestamp
-        && (!('fcmToken' in request.resource.data)
-          || (request.resource.data.fcmToken is string && request.resource.data.fcmToken.size() <= 4096));
+    function validImageUrl(value, uid) {
+      // Storage access is controlled by Firebase Storage rules, which are a
+      // separate ruleset and are not present in this repository.
+      return value is string
+        && value.size() <= 2048
+        && value.matches('^https://firebasestorage\\.googleapis\\.com/v0/b/[^/]+/o/complaints%2F' + uid + '%2F[^/?]+\\?.*$');
     }
 
-    function validComplaintCreate() {
-      return request.resource.data.keys().hasAll([
+    // Used for both profile creation and updates. Update rules below additionally
+    // lock role, account state, email, UID, and creation time.
+    function isValidUser(data, uid) {
+      return hasRequired(data, [
+          'uid', 'name', 'rollNumber', 'email', 'role', 'isActive',
+          'createdAt', 'updatedAt'
+        ])
+        && hasOnlyAllowed(data, [
+          'uid', 'name', 'rollNumber', 'email', 'role', 'isActive',
+          'fcmToken', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == uid
+        && data.name is string
+        && data.name.size() >= 3
+        && data.name.size() <= 100
+        && data.rollNumber is string
+        && data.rollNumber.size() <= 40
+        && validEmail(data.email)
+        && validRole(data.role)
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('fcmToken' in data)
+          || (data.fcmToken is string && data.fcmToken.size() <= 4096));
+    }
+
+    function validOptionalComplaintFields(data) {
+      return (!('notificationStatus' in data)
+          || data.notificationStatus in ['sent', 'no_token', 'failed'])
+        && (!('statusNotificationStatus' in data)
+          || data.statusNotificationStatus in ['sent', 'no_token', 'failed'])
+        && (!('emailSubject' in data)
+          || (data.emailSubject is string && data.emailSubject.size() <= 180))
+        && (!('emailBody' in data)
+          || (data.emailBody is string && data.emailBody.size() <= 8000))
+        && (!('processingError' in data)
+          || (data.processingError is string && data.processingError.size() <= 1000))
+        && (!('adminResponse' in data)
+          || (data.adminResponse is string && data.adminResponse.size() <= 5000))
+        && (!('resolvedAt' in data) || data.resolvedAt is timestamp);
+    }
+
+    // Common shape/type/size validation called on both create and update.
+    function isValidComplaint(data, uid) {
+      return hasRequired(data, [
           'studentId', 'studentName', 'studentRoll', 'title', 'description',
-          'department', 'status', 'priority', 'aiConfidence', 'aiSuggestedDepartment',
-          'finalDepartment', 'classificationStatus', 'emailStatus', 'imageUrls', 'createdAt', 'updatedAt'
+          'department', 'status', 'priority', 'aiConfidence',
+          'aiSuggestedDepartment', 'finalDepartment', 'classificationStatus',
+          'emailStatus', 'imageUrls', 'createdAt', 'updatedAt'
         ])
-        && request.resource.data.keys().hasOnly([
+        && hasOnlyAllowed(data, [
           'studentId', 'studentName', 'studentRoll', 'title', 'description',
-          'department', 'status', 'priority', 'aiConfidence', 'aiSuggestedDepartment',
-          'finalDepartment', 'classificationStatus', 'emailStatus', 'notificationStatus',
-          'statusNotificationStatus', 'emailSubject', 'emailBody', 'processingError',
-          'imageUrls', 'createdAt', 'updatedAt', 'adminResponse', 'resolvedAt'
+          'department', 'status', 'priority', 'aiConfidence',
+          'aiSuggestedDepartment', 'finalDepartment', 'classificationStatus',
+          'emailStatus', 'notificationStatus', 'statusNotificationStatus',
+          'emailSubject', 'emailBody', 'processingError', 'imageUrls',
+          'createdAt', 'updatedAt', 'adminResponse', 'resolvedAt'
         ])
-        && request.resource.data.studentId == request.auth.uid
-        && request.resource.data.studentName is string
-        && request.resource.data.studentName.size() <= 100
-        && request.resource.data.studentRoll is string
-        && request.resource.data.studentRoll.size() <= 40
-        && request.resource.data.title is string
-        && request.resource.data.title.size() >= 4
-        && request.resource.data.title.size() <= 150
-        && request.resource.data.description is string
-        && request.resource.data.description.size() >= 10
-        && request.resource.data.description.size() <= 5000
-        && request.resource.data.department == 'Unassigned'
-        && request.resource.data.finalDepartment == 'Unassigned'
-        && request.resource.data.aiSuggestedDepartment == 'Unassigned'
-        && request.resource.data.classificationStatus == 'queued'
-        && request.resource.data.emailStatus == 'queued'
-        && request.resource.data.status == 'Pending'
-        && request.resource.data.priority in ['Low', 'Medium', 'High']
-        && request.resource.data.aiConfidence is number
-        && request.resource.data.aiConfidence >= 0
-        && request.resource.data.aiConfidence <= 1
-        && validImageUrls(request.resource.data.imageUrls)
-        && request.resource.data.createdAt is timestamp
-        && request.resource.data.updatedAt is timestamp;
+        && data.studentId is string
+        && data.studentId.size() > 0
+        && data.studentId.size() <= 128
+        && data.studentName is string
+        && data.studentName.size() <= 100
+        && data.studentRoll is string
+        && data.studentRoll.size() <= 40
+        && data.title is string
+        && data.title.size() >= 4
+        && data.title.size() <= 150
+        && data.description is string
+        && data.description.size() >= 10
+        && data.description.size() <= 5000
+        && validDepartment(data.department)
+        && validStatus(data.status)
+        && data.priority in ['Low', 'Medium', 'High']
+        && data.aiConfidence is number
+        && data.aiConfidence >= 0
+        && data.aiConfidence <= 1
+        && validDepartment(data.aiSuggestedDepartment)
+        && validDepartment(data.finalDepartment)
+        && data.classificationStatus in ['queued', 'complete', 'failed']
+        && data.emailStatus in ['queued', 'sent', 'failed', 'skipped']
+        && validImageUrls(data.imageUrls, uid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && validOptionalComplaintFields(data);
     }
 
-    function validComplaintUpdate() {
-      return request.resource.data.keys().hasAll([
-          'studentId', 'studentName', 'studentRoll', 'title', 'description',
-          'department', 'status', 'priority', 'aiConfidence', 'aiSuggestedDepartment',
-          'finalDepartment', 'imageUrls', 'createdAt', 'updatedAt'
-        ])
-        && request.resource.data.keys().hasOnly([
-          'studentId', 'studentName', 'studentRoll', 'title', 'description',
-          'department', 'status', 'priority', 'aiConfidence', 'aiSuggestedDepartment',
-          'finalDepartment', 'classificationStatus', 'emailStatus', 'notificationStatus',
-          'statusNotificationStatus', 'emailSubject', 'emailBody', 'processingError',
-          'imageUrls', 'createdAt', 'updatedAt', 'adminResponse', 'resolvedAt'
-        ])
-        && request.resource.data.studentId == resource.data.studentId
-        && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.studentName == resource.data.studentName
-        && request.resource.data.studentRoll == resource.data.studentRoll
-        && request.resource.data.title == resource.data.title
-        && request.resource.data.description == resource.data.description
-        && request.resource.data.department == resource.data.department
-        && request.resource.data.priority == resource.data.priority
-        && request.resource.data.aiConfidence == resource.data.aiConfidence
-        && request.resource.data.aiSuggestedDepartment == resource.data.aiSuggestedDepartment
-        && request.resource.data.finalDepartment == resource.data.finalDepartment
-        && request.resource.data.imageUrls == resource.data.imageUrls
-        && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['status', 'adminResponse', 'updatedAt', 'resolvedAt'])
-        && request.resource.data.status in ['Pending', 'In Progress', 'Resolved', 'Rejected']
-        && request.resource.data.updatedAt is timestamp
-        && (!('adminResponse' in request.resource.data)
-          || (request.resource.data.adminResponse is string && request.resource.data.adminResponse.size() <= 5000));
+    function isInitialComplaint(data, uid) {
+      return isValidComplaint(data, uid)
+        && data.studentId == uid
+        && data.studentName == get(userPath(uid)).data.name
+        && data.studentRoll == get(userPath(uid)).data.rollNumber
+        && data.department == 'Unassigned'
+        && data.finalDepartment == 'Unassigned'
+        && data.aiSuggestedDepartment == 'Unassigned'
+        && data.status == 'Pending'
+        && data.priority in ['Low', 'Medium', 'High']
+        && data.aiConfidence == 0
+        && data.classificationStatus == 'queued'
+        && data.emailStatus == 'queued'
+        && data.createdAt == request.time
+        && data.updatedAt == request.time
+        && !('adminResponse' in data)
+        && !('resolvedAt' in data);
     }
 
-    function validUpdateEvent() {
-      return request.resource.data.keys().hasAll([
-          'complaintId', 'performedBy', 'performedByName', 'oldStatus', 'newStatus', 'note', 'createdAt'
+    function isValidComplaintUpdate(data, oldData) {
+      return isValidComplaint(data, data.studentId)
+        && data.studentId == oldData.studentId
+        && data.studentName == oldData.studentName
+        && data.studentRoll == oldData.studentRoll
+        && data.title == oldData.title
+        && data.description == oldData.description
+        && data.department == oldData.department
+        && data.priority == oldData.priority
+        && data.aiConfidence == oldData.aiConfidence
+        && data.aiSuggestedDepartment == oldData.aiSuggestedDepartment
+        && data.finalDepartment == oldData.finalDepartment
+        && data.classificationStatus == oldData.classificationStatus
+        && data.emailStatus == oldData.emailStatus
+        && data.imageUrls == oldData.imageUrls
+        && data.createdAt == oldData.createdAt
+        && data.diff(oldData).affectedKeys().hasOnly([
+          'status', 'adminResponse', 'updatedAt', 'resolvedAt'
         ])
-        && request.resource.data.keys().hasOnly([
-          'complaintId', 'performedBy', 'performedByName', 'oldStatus', 'newStatus', 'note', 'createdAt'
-        ])
-        && request.resource.data.complaintId is string
-        && request.resource.data.performedBy == request.auth.uid
-        && request.resource.data.performedByName is string
-        && request.resource.data.performedByName.size() <= 100
-        && request.resource.data.oldStatus is string
-        && request.resource.data.oldStatus.size() <= 20
-        && request.resource.data.newStatus in ['Pending', 'In Progress', 'Resolved', 'Rejected']
-        && request.resource.data.note is string
-        && request.resource.data.note.size() <= 5000
-        && request.resource.data.createdAt is timestamp;
+        && data.updatedAt == request.time
+        && (data.status != 'Resolved'
+          || (('resolvedAt' in data) && data.resolvedAt == request.time))
+        && (data.status == 'Resolved'
+          || !('resolvedAt' in data)
+          || (('resolvedAt' in oldData) && data.resolvedAt == oldData.resolvedAt));
     }
 
+    function isValidUpdateEvent(data) {
+      return hasRequired(data, [
+          'complaintId', 'performedBy', 'performedByName', 'oldStatus',
+          'newStatus', 'note', 'createdAt'
+        ])
+        && hasOnlyAllowed(data, [
+          'complaintId', 'performedBy', 'performedByName', 'oldStatus',
+          'newStatus', 'note', 'createdAt'
+        ])
+        && data.complaintId is string
+        && data.complaintId.size() > 0
+        && data.complaintId.size() <= 256
+        && data.performedBy is string
+        && data.performedBy == request.auth.uid
+        && data.performedByName is string
+        && data.performedByName.size() >= 1
+        && data.performedByName.size() <= 100
+        && data.oldStatus is string
+        && (data.oldStatus == '' || validStatus(data.oldStatus))
+        && validStatus(data.newStatus)
+        && data.note is string
+        && data.note.size() <= 5000
+        && data.createdAt is timestamp
+        && data.createdAt == request.time
+        && data.performedByName == get(userPath(request.auth.uid)).data.name;
+    }
+
+    // User profiles contain email and student roll number, so they are readable
+    // only by their owner. Roles/account state can only be provisioned server-side.
     match /users/{uid} {
-      allow create: if isSelf(uid)
-        && validUser(uid)
+      allow get: if isOwner(uid);
+      allow list: if signedIn() && hasActiveProfile(request.auth.uid)
+        && get(userPath(request.auth.uid)).data.role == 'admin';
+
+      allow create: if isOwner(uid)
+        && isValidUser(request.resource.data, uid)
         && request.resource.data.role == 'student'
-        && request.resource.data.isActive == true;
-      allow read: if isSelf(uid) || isAdmin();
-      allow update: if isSelf(uid)
-        && validUser(uid)
+        && request.resource.data.rollNumber.size() >= 1
+        && request.resource.data.isActive == true
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isOwner(uid)
+        && isValidUser(request.resource.data, uid)
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.role == resource.data.role
         && request.resource.data.isActive == resource.data.isActive
         && request.resource.data.email == resource.data.email
         && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['name', 'rollNumber', 'fcmToken', 'updatedAt']);
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name', 'rollNumber', 'fcmToken', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      match /notifications/{notificationId} {
+        allow get, list: if isOwner(uid);
+        allow create: if isStaffOrAdmin()
+          && request.resource.data.keys().hasOnly(['title', 'body', 'type', 'read', 'createdAt', 'complaintId'])
+          && request.resource.data.title is string
+          && request.resource.data.body is string
+          && request.resource.data.type in ['announcement', 'complaint_status']
+          && request.resource.data.read == false
+          && request.resource.data.createdAt == request.time;
+        allow update: if isOwner(uid)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+          && request.resource.data.read is bool;
+        allow delete: if false;
+      }
+    }
+
+    match /departments/{departmentId} {
+      allow get, list: if isStaffOrAdmin();
+      allow create, update: if signedIn()
+        && hasActiveProfile(request.auth.uid)
+        && get(userPath(request.auth.uid)).data.role == 'admin'
+        && departmentId in ['Academic', 'Hostel', 'Transport', 'IT Support', 'Facilities', 'Maintenance']
+        && request.resource.data.keys().hasOnly(['name', 'headName', 'headEmail', 'updatedAt'])
+        && request.resource.data.name is string
+        && request.resource.data.headName is string
+        && request.resource.data.headEmail is string
+        && request.resource.data.updatedAt == request.time;
       allow delete: if false;
     }
 
     match /complaints/{complaintId} {
-      allow create: if signedIn() && validComplaintCreate();
-      allow get, list: if isAdmin()
+      allow get, list: if isStaffOrAdmin()
         || (signedIn() && resource.data.studentId == request.auth.uid);
-      allow update: if isAdmin() && validComplaintUpdate();
+
+      allow create: if isStudent()
+        && isInitialComplaint(request.resource.data, request.auth.uid);
+
+      allow update: if isStaffOrAdmin()
+        && isValidComplaintUpdate(request.resource.data, resource.data);
+
       allow delete: if false;
     }
 
     match /complaint_updates/{updateId} {
-      allow create: if signedIn()
-        && validUpdateEvent()
-        && exists(/databases/$(database)/documents/complaints/$(request.resource.data.complaintId))
-        && (isAdmin()
-          || get(/databases/$(database)/documents/complaints/$(request.resource.data.complaintId)).data.studentId == request.auth.uid);
-      allow get, list: if isAdmin()
+      allow get, list: if isStaffOrAdmin()
         || (signedIn()
           && exists(/databases/$(database)/documents/complaints/$(resource.data.complaintId))
-          && get(/databases/$(database)/documents/complaints/$(resource.data.complaintId)).data.studentId == request.auth.uid);
+          && get(/databases/$(database)/documents/complaints/$(resource.data.complaintId)).data.studentId
+            == request.auth.uid);
+
+      // Student submission event. The current client writes this after creating
+      // its complaint, so repeated identical initial events cannot be prevented
+      // here; forged later statuses are blocked.
+      allow create: if signedIn()
+        && isValidUpdateEvent(request.resource.data)
+        && exists(/databases/$(database)/documents/complaints/$(request.resource.data.complaintId))
+        && get(/databases/$(database)/documents/complaints/$(request.resource.data.complaintId)).data.studentId
+          == request.auth.uid
+        && isStudent()
+        && request.resource.data.oldStatus == ''
+        && request.resource.data.newStatus == 'Pending'
+        && request.resource.data.note == 'Complaint submitted';
+
+      // Staff/admin history must be committed in the same batch as the matching
+      // complaint status update. This prevents forged history-only status events.
+      allow create: if isStaffOrAdmin()
+        && isValidUpdateEvent(request.resource.data)
+        && exists(/databases/$(database)/documents/complaints/$(request.resource.data.complaintId))
+        && validStatus(request.resource.data.oldStatus)
+        && get(/databases/$(database)/documents/complaints/$(request.resource.data.complaintId)).data.status
+          == request.resource.data.oldStatus
+        && getAfter(/databases/$(database)/documents/complaints/$(request.resource.data.complaintId)).data.status
+          == request.resource.data.newStatus
+        && getAfter(/databases/$(database)/documents/complaints/$(request.resource.data.complaintId)).data.updatedAt
+          == request.time;
+
       allow update, delete: if false;
+    }
+
+    // All collections not explicitly matched above are denied by default.
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

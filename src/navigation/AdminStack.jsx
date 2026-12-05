@@ -5,7 +5,7 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import AdminDashboard from '../screens/admin/AdminDashboard';
 import AdminComplaintsList from '../screens/admin/AdminComplaintsList';
 import AdminComplaintDetail from '../screens/admin/AdminComplaintDetail';
-import AdminMembersScreen from '../screens/admin/AdminMembersScreen';
+import AdminManagementScreen from '../screens/admin/AdminManagementScreen';
 import ProfileScreen from '../screens/student/ProfileScreen';
 import {colors} from '../theme';
 const Tab = createBottomTabNavigator();
@@ -38,7 +38,7 @@ export default function AdminStack({isAdministrator = false}) {
               {
                 Dashboard: 'view-dashboard-outline',
                 Complaints: 'clipboard-list-outline',
-                Members: 'account-multiple-plus-outline',
+                Members: 'account-group-outline',
                 Profile: 'account-circle-outline',
               }[route.name]
             }
@@ -52,8 +52,8 @@ export default function AdminStack({isAdministrator = false}) {
       {isAdministrator ? (
         <Tab.Screen
           name="Members"
-          component={AdminMembersScreen}
-          options={{tabBarLabel: 'Add users'}}
+          component={AdminManagementScreen}
+          options={{tabBarLabel: 'Manage'}}
         />
       ) : null}
       <Tab.Screen name="Profile" component={ProfileScreen} />

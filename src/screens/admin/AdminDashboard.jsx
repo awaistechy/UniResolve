@@ -15,10 +15,14 @@ import {listenAllComplaints} from '../../services/complaintService';
 import {auth, firestore} from '../../services/firebase';
 import {DEPARTMENTS} from '../../utils/constants';
 import {colors} from '../../theme';
+import {publishAdminUpdate} from '../../services/notificationService';
+import {Alert, TextInput, TouchableOpacity} from 'react-native';
 export default function AdminDashboard({navigation}) {
   const [items, setItems] = useState([]);
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [updateTitle, setUpdateTitle] = useState('');
+  const [updateBody, setUpdateBody] = useState('');
   useEffect(() => {
     const a = listenAllComplaints(
       data => {
@@ -67,6 +71,12 @@ export default function AdminDashboard({navigation}) {
               <Text style={s.label}>{label}</Text>
             </View>
           ))}
+        </View>
+        <View style={s.card}>
+          <Text style={s.section}>Send student update</Text>
+          <TextInput style={s.input} placeholder="Update title" value={updateTitle} onChangeText={setUpdateTitle}/>
+          <TextInput style={[s.input, {height: 76}]} multiline placeholder="What should students know?" value={updateBody} onChangeText={setUpdateBody}/>
+          <TouchableOpacity style={s.send} onPress={async () => { if (!updateTitle.trim() || !updateBody.trim()) return Alert.alert('Missing details', 'Enter a title and message.'); try { await publishAdminUpdate({title:updateTitle, body:updateBody}); setUpdateTitle(''); setUpdateBody(''); Alert.alert('Sent', 'The update was added to student notifications.'); } catch { Alert.alert('Could not send update', 'Please try again.'); } }}><Text style={{color:'#fff',fontWeight:'700'}}>Send update</Text></TouchableOpacity>
         </View>
         <View style={s.card}>
           <Text style={s.section}>Complaints by department</Text>
@@ -182,4 +192,6 @@ const s = StyleSheet.create({
     alignItems: 'center',
   },
   see: {color: colors.primary, fontWeight: '700', marginBottom: 15},
+  input:{borderWidth:1,borderColor:colors.border,borderRadius:10,padding:11,marginBottom:10,color:colors.textPrimary},
+  send:{backgroundColor:colors.primary,padding:13,borderRadius:10,alignItems:'center'},
 });

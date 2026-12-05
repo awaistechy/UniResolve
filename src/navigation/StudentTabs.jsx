@@ -7,6 +7,7 @@ import MyComplaintsScreen from '../screens/student/MyComplaintsScreen';
 import SubmitComplaintScreen from '../screens/student/SubmitComplaintScreen';
 import ComplaintDetailScreen from '../screens/student/ComplaintDetailScreen';
 import ProfileScreen from '../screens/student/ProfileScreen';
+import NotificationsScreen from '../screens/student/NotificationsScreen';
 import {colors} from '../theme';
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -40,6 +41,7 @@ export default function StudentTabs() {
             Complaints: 'clipboard-text-outline',
             Submit: 'plus-circle',
             Profile: 'account-circle-outline',
+            Notifications: 'bell-outline',
           };
           return (
             <Icon
@@ -57,6 +59,7 @@ export default function StudentTabs() {
         component={SubmitComplaintScreen}
         options={{tabBarLabel: 'Submit'}}
       />
+      <Tab.Screen name="Notifications" component={NotificationsScreen} />
       <Tab.Screen name="Profile" component={ProfileScreen} />
     </Tab.Navigator>
   );

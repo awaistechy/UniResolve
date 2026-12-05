@@ -33,7 +33,7 @@ export function listenForegroundMessages(onMessage) {
     });
   });
 }
-export async function refreshNotificationToken(uid) {
+export function refreshNotificationToken(uid) {
   return messaging().onTokenRefresh(async token => {
     try {
       await firestore()
@@ -45,4 +45,19 @@ export async function refreshNotificationToken(uid) {
         );
     } catch (error) {}
   });
+}
+
+export function listenUserNotifications(uid, onData, onError) {
+  return firestore().collection('users').doc(uid).collection('notifications')
+    .orderBy('createdAt', 'desc').onSnapshot(snapshot => onData(snapshot.docs.map(d => ({id: d.id, ...d.data()}))), onError);
+}
+
+export async function publishAdminUpdate({title, body}) {
+  const users = await firestore().collection('users').where('role', '==', 'student').get();
+  const batch = firestore().batch();
+  users.docs.forEach(user => {
+    const ref = user.ref.collection('notifications').doc();
+    batch.set(ref, {title: title.trim(), body: body.trim(), type: 'announcement', read: false, createdAt: firestore.FieldValue.serverTimestamp()});
+  });
+  await batch.commit();
 }

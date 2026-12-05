@@ -196,6 +196,16 @@ async function classifyAndComposeEmail(complaint) {
   };
 }
 
+async function departmentEmailMap() {
+  const snapshot = await db.collection('departments').get();
+  const configured = {};
+  snapshot.docs.forEach(doc => {
+    const email = doc.data().headEmail;
+    if (typeof email === 'string' && email.trim()) configured[doc.id] = email.trim();
+  });
+  return {...parseDepartmentEmails(), ...configured};
+}
+
 function makeEmailTransport() {
   return nodemailer.createTransport({
     host: SMTP_HOST.value(),
@@ -214,6 +224,7 @@ async function notifyStudent(uid, title, body, complaintId) {
     await getMessaging().send({
       token,
       notification: {title, body},
+      android: {notification: {channelId: 'complaint_updates', priority: 'high'}},
       data: {complaintId, screen: 'ComplaintDetail'},
     });
     return 'sent';
@@ -282,7 +293,7 @@ exports.routeNewComplaint = onDocumentCreated(
 
     let emailStatus = 'sent';
     try {
-      const recipient = parseDepartmentEmails()[route.department];
+      const recipient = (await departmentEmailMap())[route.department];
       if (typeof recipient !== 'string' || !recipient.trim()) {
         throw new Error(`No email address configured for ${route.department}.`);
       }

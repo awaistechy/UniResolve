@@ -133,5 +133,10 @@ export async function updateComplaintAsAdmin({
     note: note || response.trim() || 'Status updated',
     createdAt: now,
   });
+  batch.set(firestore().collection('users').doc(complaint.studentId).collection('notifications').doc(), {
+    title: `Complaint ${status}`,
+    body: `${complaint.title}: ${note || response.trim() || `Status changed to ${status}.`}`,
+    type: 'complaint_status', complaintId: complaint.id, read: false, createdAt: now,
+  });
   await batch.commit();
 }
