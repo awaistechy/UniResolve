@@ -216,18 +216,45 @@ function makeEmailTransport() {
 }
 
 async function notifyStudent(uid, title, body, complaintId) {
-  const profile = await db.collection('users').doc(uid).get();
-  const token = profile.data()?.fcmToken;
-  if (!token) return 'no_token';
+  const userRef = db.collection('users').doc(uid);
+  const [profile, tokenSnapshot] = await Promise.all([
+    userRef.get(),
+    userRef.collection('notification_tokens').get(),
+  ]);
+  const tokens = tokenSnapshot.docs
+    .map(doc => ({token: doc.data().token, ref: doc.ref}))
+    .filter(entry => typeof entry.token === 'string' && entry.token.length > 0);
+  // Keep existing registrations working until users refresh their app token.
+  const legacyToken = profile.data()?.fcmToken;
+  if (tokens.length === 0 && legacyToken) tokens.push({token: legacyToken, ref: null});
+  if (tokens.length === 0) return 'no_token';
 
   try {
-    await getMessaging().send({
-      token,
-      notification: {title, body},
-      android: {notification: {channelId: 'complaint_updates', priority: 'high'}},
-      data: {complaintId, screen: 'ComplaintDetail'},
-    });
-    return 'sent';
+    const uniqueTokens = [...new Map(tokens.map(entry => [entry.token, entry])).values()];
+    let successCount = 0;
+    const invalidCodes = new Set([
+      'messaging/registration-token-not-registered',
+      'messaging/invalid-registration-token',
+    ]);
+    const cleanup = [];
+    for (let start = 0; start < uniqueTokens.length; start += 500) {
+      const tokenBatch = uniqueTokens.slice(start, start + 500);
+      const result = await getMessaging().sendEachForMulticast({
+        tokens: tokenBatch.map(entry => entry.token),
+        notification: {title, body},
+        android: {notification: {channelId: 'complaint_updates', priority: 'high'}},
+        data: {complaintId, screen: 'ComplaintDetail'},
+      });
+      successCount += result.successCount;
+      result.responses.forEach((response, index) => {
+        if (!response.success && invalidCodes.has(response.error?.code)) {
+          const tokenDoc = tokenBatch[index];
+          if (tokenDoc?.ref) cleanup.push(tokenDoc.ref.delete());
+        }
+      });
+    }
+    await Promise.all(cleanup);
+    return successCount > 0 ? 'sent' : 'failed';
   } catch (error) {
     logger.warn('FCM notification could not be delivered.', {
       uid,

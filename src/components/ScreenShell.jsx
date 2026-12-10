@@ -9,6 +9,7 @@ export default function ScreenShell({
   children,
   scroll = true,
   header = true,
+  left,
   right,
 }) {
   const Body = scroll ? ScrollView : View;
@@ -21,6 +22,7 @@ export default function ScreenShell({
       {header ? (
         <LinearGradient colors={colors.gradient} style={s.header}>
           <View style={s.headrow}>
+            {left}
             <View style={{flex: 1}}>
               <Text style={s.title}>{title}</Text>
               {subtitle ? <Text style={s.subtitle}>{subtitle}</Text> : null}

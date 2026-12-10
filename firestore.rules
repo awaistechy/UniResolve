@@ -4,7 +4,9 @@ service cloud.firestore {
   match /databases/{database}/documents {
     // Data model used by the current UniResolve client and Cloud Functions:
     // users/{uid}: uid, name, rollNumber, email, role, isActive, createdAt,
-    //   updatedAt; optional fcmToken. Profiles contain private email/roll data.
+    //   updatedAt; legacy profiles may still contain fcmToken during migration.
+    // users/{uid}/notification_tokens/{token}: token, platform, createdAt,
+    //   updatedAt. Clients can write their own tokens; delivery is server-side.
     // complaints/{id}: studentId, studentName, studentRoll, title, description,
     //   department, status, priority, aiConfidence, aiSuggestedDepartment,
     //   finalDepartment, classificationStatus, emailStatus, imageUrls,
@@ -279,6 +281,34 @@ service cloud.firestore {
         ]);
 
       allow delete: if false;
+
+      // FCM tokens are credentials: the owner may register/refresh them, while
+      // reads and delivery remain restricted to trusted server code (Admin SDK).
+      match /notification_tokens/{tokenId} {
+        allow get: if isOwner(uid);
+        allow list: if false;
+        allow create: if isOwner(uid)
+          && tokenId.size() > 0
+          && tokenId.size() <= 256
+          && request.resource.data.keys().hasOnly(['token', 'platform', 'createdAt', 'updatedAt'])
+          && request.resource.data.token is string
+          && request.resource.data.token.size() > 0
+          && request.resource.data.token.size() <= 4096
+          && request.resource.data.platform in ['android', 'ios', 'other']
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time;
+        allow update: if isOwner(uid)
+          && tokenId.size() > 0
+          && tokenId.size() <= 256
+          && request.resource.data.keys().hasOnly(['token', 'platform', 'createdAt', 'updatedAt'])
+          && request.resource.data.token is string
+          && request.resource.data.token.size() > 0
+          && request.resource.data.token.size() <= 4096
+          && request.resource.data.platform in ['android', 'ios', 'other']
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner(uid);
+      }
 
       match /notifications/{notificationId} {
         allow get, list: if isOwner(uid);

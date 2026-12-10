@@ -1,6 +1,25 @@
 import messaging from '@react-native-firebase/messaging';
 import {Platform, PermissionsAndroid} from 'react-native';
 import {firestore} from './firebase';
+
+function saveNotificationToken(uid, token) {
+  const tokenId = encodeURIComponent(token);
+  const ref = firestore()
+    .collection('users')
+    .doc(uid)
+    .collection('notification_tokens')
+    .doc(tokenId);
+  return ref.get().then(snapshot => ref.set(
+    {
+      token,
+      platform: Platform.OS === 'android' || Platform.OS === 'ios' ? Platform.OS : 'other',
+      createdAt: snapshot.exists ? snapshot.data().createdAt : firestore.FieldValue.serverTimestamp(),
+      updatedAt: firestore.FieldValue.serverTimestamp(),
+    },
+    {merge: true},
+  ));
+}
+
 export async function registerForNotifications(uid) {
   try {
     if (Platform.OS === 'android' && Number(Platform.Version) >= 33)
@@ -13,13 +32,7 @@ export async function registerForNotifications(uid) {
       authStatus === messaging.AuthorizationStatus.PROVISIONAL;
     if (!enabled) return null;
     const token = await messaging().getToken();
-    await firestore()
-      .collection('users')
-      .doc(uid)
-      .set(
-        {fcmToken: token, updatedAt: firestore.FieldValue.serverTimestamp()},
-        {merge: true},
-      );
+    await saveNotificationToken(uid, token);
     return token;
   } catch (error) {
     return null;
@@ -36,13 +49,7 @@ export function listenForegroundMessages(onMessage) {
 export function refreshNotificationToken(uid) {
   return messaging().onTokenRefresh(async token => {
     try {
-      await firestore()
-        .collection('users')
-        .doc(uid)
-        .set(
-          {fcmToken: token, updatedAt: firestore.FieldValue.serverTimestamp()},
-          {merge: true},
-        );
+      await saveNotificationToken(uid, token);
     } catch (error) {}
   });
 }
